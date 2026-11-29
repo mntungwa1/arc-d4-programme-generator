@@ -87,14 +87,6 @@ SADC_TEMPLATE_PACK_PARTS = [
     Path(__file__).parent / f"SADC_Template_Pack.part{number:02d}"
     for number in range(1, 22)
 ]
-# Controlled source approved for P1a submission. This is never rewritten by automation.
-FINAL_P1A_SUBMISSION_DOCUMENT = Path(__file__).parent / "Final_SADC_DRM_Innovation_Programme_Reviewed.docx"
-# Faithful PDF rendering of the approved P1a source, split only for reliable deployment.
-# The original approved Word source remains untouched.
-P1A_SUBMISSION_PREVIEW_PARTS = [
-    Path(__file__).parent / f"P1a_Final_Preview.part{number:02d}.txt"
-    for number in range(1, 17)
-]
 # Final P1b Summary Brief supplied for the programme-wide product.
 P1B_SUMMARY_BRIEF_PARTS = [
     Path(__file__).parent / f"P1b_Summary_Brief.part{number:02d}"
@@ -564,6 +556,7 @@ def auth_sidebar():
         if "d4_auth_session" in st.session_state:
             if st.button("Sign out", use_container_width=True):
                 revoke_presentation_browser()
+                st.session_state.pop("d4_p1a_document", None)
                 del st.session_state.d4_auth_session
                 st.rerun()
             return
@@ -1247,13 +1240,8 @@ def show_submission_product_hub(matrix, profile, product_codes, selected_innovat
         with st.expander(f"Document preview — {selected_preview}: {preview_name}", expanded=True):
             st.caption("The preview is the populated product document, not a reconstructed summary.")
             try:
-                if selected_preview == "P1a":
-                    # P1a is a controlled final submission document. Use its faithful
-                    # pre-rendered PDF preview so no template mutation is performed.
-                    preview_pdf = p1a_submission_preview_pdf()
-                else:
-                    preview_docx = build_filled_submission_product_docx(matrix, profile, selected_preview)
-                    preview_pdf = render_submission_product_preview_pdf(preview_docx)
+                preview_docx = build_filled_submission_product_docx(matrix, profile, selected_preview)
+                preview_pdf = render_submission_product_preview_pdf(preview_docx)
                 preview_revision = hashlib.sha256(preview_pdf).hexdigest()
                 st.pdf(preview_pdf, height="stretch", key=f"pdf_preview_{selected_preview}_{selected_innovation}_{preview_revision}")
             except Exception as exc:
@@ -1669,19 +1657,31 @@ def render_submission_product_preview_pdf(docx_content):
 
 
 
-def p1a_submission_preview_pdf():
-    """Read the deployed P1a preview parts on every call so updates are visible."""
-    encoded_parts = [
-        part.read_text(encoding="utf-8")
-        for part in P1A_SUBMISSION_PREVIEW_PARTS
-        if part.exists()
-    ]
-    if len(encoded_parts) != len(P1A_SUBMISSION_PREVIEW_PARTS):
-        raise FileNotFoundError("The approved P1a preview is not yet available.")
-    return b"".join(
-        base64.b64decode(re.sub(r"\s+", "", encoded) + "=" * (-len(re.sub(r"\s+", "", encoded)) % 4))
-        for encoded in encoded_parts
+def p1a_submission_docx():
+    """Load the published programme Word file through the approved user's session."""
+    parts = client().table("d4_p1a_document_parts")
+    revision_rows = parts.select("revision").eq("published", True).eq("part", 1).execute().data
+    if not revision_rows:
+        raise FileNotFoundError("The final P1a programme document is not available.")
+    revision = revision_rows[0]["revision"]
+    cached = st.session_state.get("d4_p1a_document")
+    if cached and cached[0] == revision:
+        return cached[1]
+
+    rows = (
+        parts.select("encoded")
+        .eq("published", True)
+        .eq("revision", revision)
+        .order("part")
+        .execute()
+        .data
     )
+    document = base64.b64decode("".join(row["encoded"] for row in rows), validate=True)
+    if hashlib.sha256(document).hexdigest() != revision:
+        raise RuntimeError("The P1a document could not be verified. Please retry.")
+    st.session_state.d4_p1a_document = (revision, document)
+    return document
+
 
 def p1b_summary_brief_docx():
     """Reassemble the supplied final P1b programme-wide Word brief."""
@@ -1704,10 +1704,7 @@ def corrected_t5_template_docx():
 def build_filled_submission_product_docx(matrix, profile, product_code):
     """Use the supplied data-driven routine to create a fully populated product."""
     if product_code == "P1a":
-        parts = [Path(__file__).parent / f"P1a_Final_Source.part{number:02d}.txt" for number in range(1, 17)]
-        if not all(part.exists() for part in parts):
-            raise FileNotFoundError("The final P1a programme document is not available.")
-        return base64.b64decode("".join(part.read_text(encoding="utf-8").strip() for part in parts))
+        return p1a_submission_docx()
     if product_code == "P1b":
         return p1b_summary_brief_docx()
     if product_code == "P9":
