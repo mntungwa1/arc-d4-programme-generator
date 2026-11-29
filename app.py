@@ -350,7 +350,6 @@ def partner_sign_in_request():
 
 
 def show_partner_sign_in():
-    st.title("ARC D4 partner access")
     st.write("Enter your approved work email. Open the sign-in link in your inbox to access the full platform.")
     with st.form("partner_sign_in"):
         email = st.text_input("Work email")
@@ -2177,6 +2176,8 @@ def show_presentation():
     """Walk through the platform using illustrative content and no programme records."""
     st.caption("Academy of Resilience and Continuity")
     st.title("SADC DRM Innovation Programme")
+    with st.expander("Partner sign-in for full access"):
+        show_partner_sign_in()
     st.markdown(
         "Explore how the ARC D4 Delivery Platform turns disaster risk management "
         "innovations into programme documents and funding proposals."
@@ -2238,7 +2239,6 @@ def show_presentation():
 
     st.divider()
     st.link_button("Open the working platform", APP_URL)
-    st.link_button("Partner access without a password", f"{APP_URL}?view=partner")
 
 
 if presentation_view:
@@ -2249,11 +2249,13 @@ if presentation_view:
 partner_code = st.query_params.get("code")
 if partner_code and "d4_auth_session" not in st.session_state:
     if not complete_partner_sign_in(partner_code):
+        st.title("ARC D4 partner access")
         st.error("This sign-in link could not be used. Request a fresh link below.")
         show_partner_sign_in()
         st.stop()
 
 if st.query_params.get("view") == "partner" and "d4_auth_session" not in st.session_state:
+    st.title("ARC D4 partner access")
     show_partner_sign_in()
     st.stop()
 
