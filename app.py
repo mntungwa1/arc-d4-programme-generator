@@ -479,7 +479,7 @@ def restore_presentation_browser():
     restored_token = st.session_state.get("d4_presentation_browser_token")
     token = restored_token
     session = active_presentation_access(token)
-    if presentation_view and not session and "d4_auth_session" not in st.session_state:
+    if not session and "d4_auth_session" not in st.session_state:
         token = st.context.cookies.get("__Host-d4-presenter")
         session = active_presentation_access(token)
         if not session:
@@ -2433,6 +2433,7 @@ if not signed_in:
         "Sign in with a confirmed, approved account to access the controlled "
         "programme data, document previews and downloads."
     )
+    st.link_button("Open the PowerPoint presentation", f"{APP_URL}?view=presentation")
     st.stop()
 
 try:
