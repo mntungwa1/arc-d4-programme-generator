@@ -26,7 +26,13 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from supabase import create_client
 
-st.set_page_config(page_title="ARC D4 Delivery Platform", page_icon="◆", layout="wide", initial_sidebar_state="expanded")
+presentation_view = st.query_params.get("view") == "presentation"
+st.set_page_config(
+    page_title="ARC D4 Programme Presentation" if presentation_view else "ARC D4 Delivery Platform",
+    page_icon="◆",
+    layout="wide",
+    initial_sidebar_state="collapsed" if presentation_view else "expanded",
+)
 
 SUPABASE_URL = "https://wrejrxzgyuxsfbxutezg.supabase.co"
 SUPABASE_KEY = "sb_publishable_UfYoG2ZgKP0nLA5KGwEG6w_2rCP9_R8"
@@ -2101,6 +2107,79 @@ def show_funding_proposal_workspace(matrix, profile):
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         type="primary",
     )
+
+
+
+def show_presentation():
+    """Walk through the platform using illustrative content and no programme records."""
+    st.caption("Academy of Resilience and Continuity")
+    st.title("SADC DRM Innovation Programme")
+    st.markdown(
+        "Explore how the ARC D4 Delivery Platform turns disaster risk management "
+        "innovations into programme documents and funding proposals."
+    )
+
+    programme, documents, funding = st.tabs(
+        ["Programme overview", "Documentation hub", "Funding proposal"]
+    )
+    with programme:
+        st.header("From regional needs to programme delivery")
+        evidence, appraisal, delivery = st.columns(3)
+        with evidence.container(border=True):
+            st.subheader("Identify the need")
+            st.write("Review evidence and identify gaps in disaster preparedness and response.")
+        with appraisal.container(border=True):
+            st.subheader("Assess the innovation")
+            st.write("Check the evidence, feasibility and arrangements for adoption.")
+        with delivery.container(border=True):
+            st.subheader("Plan for delivery")
+            st.write("Define responsibilities, implementation steps and the route to financing.")
+        st.subheader("Programme-wide outputs")
+        for code in ("P1a", "P1b"):
+            st.markdown(f"**{code} · {PRODUCT_HUB_META[code][2]}**")
+        st.write(
+            "The programme document sets out the regional direction. The summary brief "
+            "gives decision-makers a shorter account of the programme and its priorities."
+        )
+
+    with documents:
+        st.header("Individual innovation documents")
+        st.caption("Illustrative example · Regional flood early warning")
+        descriptions = {
+            "P2": "Describe the need for timely flood information, the proposed service and who would use it.",
+            "P3": "Set out how to agree data exchange arrangements, test the workflow and run a joint exercise.",
+            "P4": "Summarise the decisions and coordination arrangements needed to adopt the service.",
+            "P5": "Show how participating Member States could integrate the service into their own procedures.",
+            "P6": "Define how flood information could reach warning authorities, responders and communities.",
+            "P7": "Specify the scope, deliverables and roles required for implementation support.",
+            "P8": "Record the evidence, decisions and approvals needed to complete the package.",
+        }
+        product = st.selectbox(
+            "Explore a document",
+            list(descriptions),
+            format_func=lambda code: f"{code} · {PRODUCT_HUB_META[code][2]}",
+        )
+        st.info(descriptions[product])
+
+    with funding:
+        st.header("Individual funding proposal")
+        st.caption("Illustrative example · Regional flood early warning")
+        st.markdown(
+            "**Investment case.** Improve regional exchange of flood forecasts and help "
+            "participating Member States use them in preparedness and response.\n\n"
+            "**Activities.** Agree on data exchange, test the service with participating "
+            "institutions and run a joint preparedness exercise.\n\n"
+            "**Cost and results.** Estimate set-up and ongoing operating costs and define "
+            "how to track the timeliness and use of flood information."
+        )
+
+    st.divider()
+    st.link_button("Open the working platform", APP_URL)
+
+
+if presentation_view:
+    show_presentation()
+    st.stop()
 
 
 auth_sidebar()
