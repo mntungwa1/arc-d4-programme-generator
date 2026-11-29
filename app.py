@@ -2307,7 +2307,7 @@ def show_presentation():
     st.title("SADC DRM Innovation Programme")
     with st.expander("Partner sign-in for full access"):
         show_partner_sign_in()
-        st.caption("Before using the PowerPoint link, sign in once and prepare your browser in the sidebar.")
+        st.caption("Sign in once and prepare your browser in the sidebar. The PowerPoint link can then open the full platform in that browser for up to 24 hours.")
     st.markdown(
         "Explore how the ARC D4 Delivery Platform turns disaster risk management "
         "innovations into programme documents and funding proposals."
