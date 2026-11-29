@@ -391,8 +391,17 @@ def show_partner_sign_in():
             })
             request.update(service=service, sent_at=now)
         st.success("Open the sign-in link sent to your work email. Use the newest link.")
-    except Exception:
-        st.error("The sign-in email could not be sent. Try again in a minute or contact the platform owner.")
+    except Exception as exc:
+        if getattr(exc, "code", None) == "over_email_send_rate_limit":
+            st.warning(
+                "The sign-in email limit has been reached. If your browser is already prepared, "
+                "use the PowerPoint link there. If you need to sign in again, wait for the "
+                "email limit to reset before requesting one new link."
+            )
+        elif getattr(exc, "status", None) == 429:
+            st.warning("Too many sign-in requests. Wait before requesting a new link.")
+        else:
+            st.error("The sign-in email could not be sent. Try again later or contact the platform owner.")
 
 
 def complete_partner_sign_in(code):
