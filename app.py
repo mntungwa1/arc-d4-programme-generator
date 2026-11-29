@@ -12,6 +12,8 @@ import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from types import ModuleType
 
 import pandas as pd
@@ -25,6 +27,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from supabase import create_client
+from supabase.client import ClientOptions
 
 presentation_view = st.query_params.get("view") == "presentation"
 st.set_page_config(
@@ -37,7 +40,8 @@ st.set_page_config(
 SUPABASE_URL = "https://wrejrxzgyuxsfbxutezg.supabase.co"
 SUPABASE_KEY = "sb_publishable_UfYoG2ZgKP0nLA5KGwEG6w_2rCP9_R8"
 APP_URL = "https://arc-d4-programme-generator-c7qdwgesqvnwjafgvpxgat.streamlit.app/"
-ADMIN_EMAILS = {"dingaan@academyrc.co.za", "drcliff@academyrc.co.za"}
+PARTNER_EMAIL = "drcliff@academyrc.co.za"
+ADMIN_EMAILS = {"dingaan@academyrc.co.za", PARTNER_EMAIL}
 
 # D1 Inception Report scope: the programme covers all 16 SADC Member States.
 # These are capital-city reference points for regional GIS viewing. They are
@@ -336,6 +340,65 @@ def show_stage_callout(matrix, stage_id):
         accountable = clean(stage.get("Accountable", ""))
         if accountable:
             st.caption(f"Accountable: {accountable}")
+
+
+@st.cache_resource
+def partner_sign_in_request():
+    # An email link can open in a separate Streamlit session. Retain the PKCE
+    # client server-side for the single approved partner account.
+    return Lock(), {}
+
+
+def show_partner_sign_in():
+    st.title("ARC D4 partner access")
+    st.write("Enter your approved work email. Open the sign-in link in your inbox to access the full platform.")
+    with st.form("partner_sign_in"):
+        email = st.text_input("Work email")
+        submit = st.form_submit_button("Email me a sign-in link", type="primary")
+    if not submit:
+        return
+    if email.strip().lower() != PARTNER_EMAIL:
+        st.error("This sign-in route is reserved for the approved partner account.")
+        return
+
+    lock, request = partner_sign_in_request()
+    try:
+        with lock:
+            now = monotonic()
+            if now - request.get("sent_at", float("-inf")) < 60:
+                st.info("Check your inbox for the link already requested. You can request another after one minute.")
+                return
+            service = create_client(
+                SUPABASE_URL,
+                SUPABASE_KEY,
+                options=ClientOptions(flow_type="pkce", auto_refresh_token=False),
+            )
+            service.auth.sign_in_with_otp({
+                "email": PARTNER_EMAIL,
+                "options": {"email_redirect_to": APP_URL, "should_create_user": True},
+            })
+            request.update(service=service, sent_at=now)
+        st.success("Open the sign-in link sent to your work email. Use the newest link.")
+    except Exception:
+        st.error("The sign-in email could not be sent. Try again in a minute or contact the platform owner.")
+
+
+def complete_partner_sign_in(code):
+    st.query_params.pop("code", None)
+    lock, request = partner_sign_in_request()
+    try:
+        with lock:
+            if monotonic() - request.get("sent_at", float("-inf")) >= 3600:
+                request.clear()
+                return False
+            result = request["service"].auth.exchange_code_for_session({"auth_code": code})
+            request.clear()
+        if result.session and result.user and (result.user.email or "").lower() == PARTNER_EMAIL:
+            st.session_state.d4_auth_session = result.session
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def auth_sidebar():
@@ -2175,12 +2238,24 @@ def show_presentation():
 
     st.divider()
     st.link_button("Open the working platform", APP_URL)
+    st.link_button("Partner access without a password", f"{APP_URL}?view=partner")
 
 
 if presentation_view:
     show_presentation()
     st.stop()
 
+
+partner_code = st.query_params.get("code")
+if partner_code and "d4_auth_session" not in st.session_state:
+    if not complete_partner_sign_in(partner_code):
+        st.error("This sign-in link could not be used. Request a fresh link below.")
+        show_partner_sign_in()
+        st.stop()
+
+if st.query_params.get("view") == "partner" and "d4_auth_session" not in st.session_state:
+    show_partner_sign_in()
+    st.stop()
 
 auth_sidebar()
 signed_in = approval_controls()
