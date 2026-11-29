@@ -12,8 +12,9 @@ import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from secrets import compare_digest, token_urlsafe
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 from types import ModuleType
 
 import pandas as pd
@@ -31,7 +32,7 @@ from supabase.client import ClientOptions
 
 presentation_view = st.query_params.get("view") == "presentation"
 st.set_page_config(
-    page_title="ARC D4 Programme Presentation" if presentation_view else "ARC D4 Delivery Platform",
+    page_title="ARC D4 Delivery Platform",
     page_icon="◆",
     layout="wide",
     initial_sidebar_state="collapsed" if presentation_view else "expanded",
@@ -400,12 +401,115 @@ def complete_partner_sign_in(code):
     return False
 
 
+
+@st.cache_resource
+def presentation_browser_access():
+    # A single approved presenter can prepare one browser at a time.
+    return Lock(), {}
+
+
+@st.cache_resource
+def presentation_browser_component():
+    return st.components.v2.component(
+        "d4_presentation_browser",
+        js="""
+        export default function ({ data, setStateValue }) {
+            const name = "__Host-d4-presenter";
+            if (data.token) {
+                document.cookie = name + "=" + data.token + "; Path=/; Max-Age=" +
+                    data.seconds + "; Secure; SameSite=Lax";
+            }
+            const cookie = document.cookie.split("; ").find(value => value.startsWith(name + "="));
+            setStateValue("token", cookie ? cookie.slice(name.length + 1) : "");
+        }
+        """,
+    )
+
+
+def active_presentation_access(token):
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return None
+    lock, access = presentation_browser_access()
+    with lock:
+        if time() >= access.get("expires", 0):
+            access.clear()
+            return None
+        if compare_digest(access["digest"], hashlib.sha256(token.encode()).digest()):
+            return access["session"]
+    return None
+
+
+def restore_presentation_browser():
+    token = st.session_state.get("d4_presentation_browser_token")
+    if not token and presentation_view:
+        token = st.context.cookies.get("__Host-d4-presenter")
+        if not token:
+            result = presentation_browser_component()(
+                data={}, default={"token": ""}, on_token_change=lambda: None, key="d4_read_browser",
+            )
+            token = result.token
+    if token:
+        session = active_presentation_access(token)
+        if session and "d4_auth_session" not in st.session_state:
+            st.session_state.d4_auth_session = session
+            st.session_state.d4_presentation_browser_token = token
+        elif not session and st.session_state.pop("d4_presentation_browser_token", None):
+            st.session_state.pop("d4_auth_session", None)
+
+
+def prepare_presentation_browser(email):
+    if email != PARTNER_EMAIL:
+        return
+    with st.sidebar.expander("PowerPoint access on this browser"):
+        st.write("Set this up before presenting. Use the same browser profile when opening the slide link.")
+        button_clicked = st.button("Prepare this browser", use_container_width=True)
+        if button_clicked:
+            session = st.session_state.d4_auth_session
+            seconds = min(3600, int((session.expires_at or 0) - time()) - 30)
+            if seconds <= 0:
+                st.warning("Sign in again to prepare this browser for the presentation.")
+                return
+            token = token_urlsafe(32)
+            lock, access = presentation_browser_access()
+            with lock:
+                access.update(
+                    digest=hashlib.sha256(token.encode()).digest(),
+                    expires=time() + seconds,
+                    session=session,
+                )
+            st.session_state.d4_set_browser_cookie = {"token": token, "seconds": seconds}
+            st.session_state.d4_prepared_browser_token = token
+        if settings := st.session_state.get("d4_set_browser_cookie"):
+            result = presentation_browser_component()(
+                data=settings, default={"token": ""}, on_token_change=lambda: None, key="d4_write_browser",
+            )
+            if result.token == settings["token"]:
+                st.session_state.pop("d4_set_browser_cookie", None)
+        token = st.session_state.get("d4_prepared_browser_token") or st.session_state.get("d4_presentation_browser_token")
+        if active_presentation_access(token) and not st.session_state.get("d4_set_browser_cookie"):
+            st.success("This browser is ready. Access lasts up to one hour or until you sign out.")
+            st.link_button("Open PowerPoint link", f"{APP_URL}?view=presentation")
+
+
+def revoke_presentation_browser():
+    for field in ("d4_presentation_browser_token", "d4_prepared_browser_token"):
+        token = st.session_state.pop(field, None)
+        if token:
+            lock, access = presentation_browser_access()
+            with lock:
+                digest = hashlib.sha256(token.encode()).digest()
+                if access.get("digest") == digest:
+                    access.clear()
+    st.session_state.pop("d4_set_browser_cookie", None)
+
+
 def auth_sidebar():
     with st.sidebar:
         st.divider()
         st.subheader("Shared innovation register")
         if "d4_auth_session" in st.session_state:
             if st.button("Sign out", use_container_width=True):
+                revoke_presentation_browser()
                 del st.session_state.d4_auth_session
                 st.rerun()
             return
@@ -475,6 +579,7 @@ def approval_controls():
         if not authorised:
             st.error("Your account is awaiting programme approval.")
             st.stop()
+        prepare_presentation_browser(email)
         return True
     except Exception as exc:
         st.error(f"Could not verify account approval: {exc}")
@@ -2178,6 +2283,7 @@ def show_presentation():
     st.title("SADC DRM Innovation Programme")
     with st.expander("Partner sign-in for full access"):
         show_partner_sign_in()
+        st.caption("Before using the PowerPoint link, sign in once and prepare your browser in the sidebar.")
     st.markdown(
         "Explore how the ARC D4 Delivery Platform turns disaster risk management "
         "innovations into programme documents and funding proposals."
@@ -2241,7 +2347,8 @@ def show_presentation():
     st.link_button("Open the working platform", APP_URL)
 
 
-if presentation_view:
+restore_presentation_browser()
+if presentation_view and "d4_auth_session" not in st.session_state:
     show_presentation()
     st.stop()
 
