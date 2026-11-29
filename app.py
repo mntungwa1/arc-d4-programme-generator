@@ -250,10 +250,22 @@ COST_ESTIMATES = {
 
 
 def client():
-    service = create_client(SUPABASE_URL, SUPABASE_KEY)
+    service = create_client(
+        SUPABASE_URL,
+        SUPABASE_KEY,
+        options=ClientOptions(auto_refresh_token=False),
+    )
     session = st.session_state.get("d4_auth_session")
     if session:
-        service.auth.set_session(session.access_token, session.refresh_token)
+        restored_token = st.session_state.get("d4_presentation_browser_token")
+        prepared_token = st.session_state.get("d4_prepared_browser_token")
+        if active_presentation_access(restored_token or prepared_token, service):
+            return service
+        if restored_token:
+            raise RuntimeError("Presentation access expired. Sign in again to prepare this browser.")
+        result = service.auth.set_session(session.access_token, session.refresh_token)
+        if result.session:
+            st.session_state.d4_auth_session = result.session
     return service
 
 
@@ -426,7 +438,7 @@ def presentation_browser_component():
     )
 
 
-def active_presentation_access(token):
+def active_presentation_access(token, service=None):
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         return None
     lock, access = presentation_browser_access()
@@ -434,9 +446,24 @@ def active_presentation_access(token):
         if time() >= access.get("expires", 0):
             access.clear()
             return None
-        if compare_digest(access["digest"], hashlib.sha256(token.encode()).digest()):
-            return access["session"]
-    return None
+        if not compare_digest(access["digest"], hashlib.sha256(token.encode()).digest()):
+            return None
+        session = access["session"]
+        if service is None:
+            return session
+
+        # The original tab and PowerPoint tabs share a rotating refresh token.
+        # Refresh under the same lock and retain the newest session before another tab uses it.
+        if (session.expires_at or 0) <= time() + 60:
+            session = service.auth.refresh_session(session.refresh_token).session
+            if session is None:
+                raise RuntimeError("Could not renew presentation access. Sign in again.")
+            access["session"] = session
+        result = service.auth.set_session(session.access_token, session.refresh_token)
+        if result.session:
+            session = access["session"] = result.session
+        st.session_state.d4_auth_session = session
+        return session
 
 
 def restore_presentation_browser():
@@ -465,10 +492,7 @@ def prepare_presentation_browser(email):
         button_clicked = st.button("Prepare this browser", use_container_width=True)
         if button_clicked:
             session = st.session_state.d4_auth_session
-            seconds = min(3600, int((session.expires_at or 0) - time()) - 30)
-            if seconds <= 0:
-                st.warning("Sign in again to prepare this browser for the presentation.")
-                return
+            seconds = 24 * 60 * 60
             token = token_urlsafe(32)
             lock, access = presentation_browser_access()
             with lock:
@@ -487,7 +511,7 @@ def prepare_presentation_browser(email):
                 st.session_state.pop("d4_set_browser_cookie", None)
         token = st.session_state.get("d4_prepared_browser_token") or st.session_state.get("d4_presentation_browser_token")
         if active_presentation_access(token) and not st.session_state.get("d4_set_browser_cookie"):
-            st.success("This browser is ready. Access lasts up to one hour or until you sign out.")
+            st.success("This browser is ready. Access lasts up to 24 hours or until you sign out.")
             st.link_button("Open PowerPoint link", f"{APP_URL}?view=presentation")
 
 
