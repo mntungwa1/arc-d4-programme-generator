@@ -42,7 +42,6 @@ SUPABASE_URL = "https://wrejrxzgyuxsfbxutezg.supabase.co"
 SUPABASE_KEY = "sb_publishable_UfYoG2ZgKP0nLA5KGwEG6w_2rCP9_R8"
 APP_URL = "https://arc-d4-programme-generator-c7qdwgesqvnwjafgvpxgat.streamlit.app/"
 PARTNER_EMAIL = "drcliff@academyrc.co.za"
-ADMIN_EMAILS = {"dingaan@academyrc.co.za", PARTNER_EMAIL}
 
 # D1 Inception Report scope: the programme covers all 16 SADC Member States.
 # These are capital-city reference points for regional GIS viewing. They are
@@ -602,9 +601,7 @@ def approval_controls():
         service = client()
         user = service.auth.get_user().user
         email = (user.email or "").lower()
-        is_admin = email in ADMIN_EMAILS
-        # Administrator status is calculated from the verified Supabase user,
-        # not from browser-editable user metadata.
+        is_admin = service.rpc("d4_is_current_user_admin").execute().data is True
         st.session_state["d4_is_admin"] = is_admin
         authorised = bool(service.rpc("d4_is_current_user_authorised").execute().data)
         if is_admin:
